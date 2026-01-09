@@ -1,10 +1,10 @@
 # PaliGemma: Vision-Language Model Built from Scratch
 
-A complete from-scratch implementation of **PaliGemma**, a state-of-the-art multimodal vision-language model that combines a **Vision Transformer (SigLIP)** for image understanding with a **Gemma language model** for text generation. This implementation demonstrates deep understanding of transformer architectures, attention mechanisms, and multimodal fusion.
+A complete from-scratch implementation of **PaliGemma**, a state-of-the-art multimodal vision-language model that combines a **Vision Transformer (SigLIP)** for image understanding with a **Gemma language model** for text generation. 
 
 ## Overview
 
-This project is a **fully hand-crafted implementation** of the PaliGemma architecture without relying on high-level model libraries. Every component—from patch embeddings to rotary position encodings—has been built from the ground up using PyTorch primitives.
+This project is a **implementation** of the PaliGemma architecture without relying on high-level model libraries. Every component—from patch embeddings to rotary position encodings—has been built from the ground up using PyTorch primitives.
 
 ### What is PaliGemma?
 
@@ -109,40 +109,6 @@ Text Tokens → Token Embeddings ──→ Merge with Image Features
 - **Attention Mask Generation**: Custom causal masking for prefill and generation phases
 - **Position ID Management**: Dynamic position tracking for KV-cache during autoregressive decoding
 
-## Implementation Highlights
-
-### Custom Components Built from Scratch
-
-1. **Patch Embedding via Convolution**
-   - Uses Conv2d with kernel_size=patch_size and stride=patch_size
-   - Efficiently extracts non-overlapping patches
-   - Located in [modeling_siglip.py:48-54](paligemma/modeling_siglip.py#L48-L54)
-
-2. **Rotary Position Embeddings (RoPE)**
-   - Implements rotation-based position encoding
-   - Better extrapolation for longer sequences
-   - Located in [modelling_gemma.py:11-23](paligemma/modelling_gemma.py#L11-L23)
-
-3. **Grouped Query Attention (GQA)**
-   - Reduces KV-cache size by sharing key-value heads
-   - `repeat_kv` function handles head expansion
-   - Located in [modelling_gemma.py:25-45](paligemma/modelling_gemma.py#L25-L45)
-
-4. **KV-Cache Management**
-   - Efficient autoregressive generation
-   - Layer-wise caching with dynamic updates
-   - Located in [modelling_gemma.py:47-76](paligemma/modelling_gemma.py#L47-L76)
-
-5. **RMS Normalization**
-   - More stable than LayerNorm for large models
-   - Gemma-specific scaling: `(x * w).to(dtype)` instead of `x.to(dtype) * w`
-   - Located in [modelling_gemma.py:203-217](paligemma/modelling_gemma.py#L203-L217)
-
-6. **SwiGLU Activation**
-   - Gated linear unit: `down(GELU(gate(x)) * up(x))`
-   - Better than standard FFN for language modeling
-   - Located in [modelling_gemma.py:183-200](paligemma/modelling_gemma.py#L183-L200)
-
 ## File Structure
 
 ```
@@ -208,34 +174,6 @@ with torch.no_grad():
     )
     logits = outputs["logits"]
 ```
-
-## Key Features
-
-### 1. Image Processing Pipeline
-
-[processing_paligemma.py](paligemma/processing_paligemma.py) implements:
-- Image resizing (224×224)
-- Rescaling to [0, 1]
-- Normalization (mean=0.5, std=0.5)
-- Channel reordering (HWC → CHW)
-- Special token handling (image tokens, loc tokens for bbox, seg tokens for masks)
-
-### 2. Inference Engine
-
-[inference.py](paligemma/inference.py) implements:
-- **Top-p (nucleus) sampling**: Sample from top cumulative probability p
-- **Temperature control**: Adjusts output randomness
-- **Greedy decoding**: Argmax selection for deterministic output
-- **KV-cache optimization**: Reuses past key-values for faster generation
-
-### 3. Segmentation Support
-
-[VAEdecoder.py](paligemma/VAEdecoder.py) implements:
-- VQ-VAE decoder for segmentation masks
-- Converts segmentation tokens (seg001-seg128) to pixel masks
-- Bounding box parsing from location tokens (loc0000-loc1023)
-- Full-resolution mask reconstruction
-
 ## Model Specifications
 
 ### Vision Encoder (SigLIP)
@@ -263,62 +201,6 @@ with torch.no_grad():
 - `<loc0000>`-`<loc1023>`: Bounding box coordinates (1024 tokens)
 - `<seg000>`-`<seg127>`: Segmentation indices (128 tokens)
 
-## Technical Deep Dive
-
-### Attention Mechanism
-
-**Vision (Standard Multi-Head Attention)**:
-```python
-Q, K, V = x @ W_q, x @ W_k, x @ W_v  # [B, 196, 768]
-scores = (Q @ K.T) / √d_k              # [B, 12, 196, 196]
-attn = softmax(scores) @ V             # [B, 12, 196, 64]
-```
-
-**Language (Grouped Query Attention)**:
-```python
-Q = x @ W_q  # [B, Seq, 8×256]
-K, V = x @ W_k, x @ W_v  # [B, Seq, 1×256]
-K, V = repeat_kv(K, 8), repeat_kv(V, 8)  # Expand to 8 heads
-Q, K = apply_rotary_emb(Q, K)  # Apply RoPE
-scores = (Q @ K.T) / √256 + causal_mask
-```
-
-### Embedding Fusion Strategy
-
-The model merges embeddings in this order:
-1. Create zero tensor of shape [Batch, Seq, Hidden]
-2. Fill text token positions with text embeddings
-3. Scatter image embeddings at image token positions
-4. Zero out padding positions
-
-This preserves the autoregressive structure while integrating visual information.
-
-## Advanced Features
-
-### 1. Weight Tying
-The input embedding matrix and output projection share weights:
-```python
-model.language_model.lm_head.weight = model.language_model.model.embed_tokens.weight
-```
-This reduces parameters and improves training.
-
-### 2. Embedding Normalization
-Gemma applies a scaling factor to embeddings:
-```python
-hidden_states = embeddings * √hidden_size
-```
-This stabilizes training for large vocabularies.
-
-### 3. Efficient Generation
-The KV-cache stores past computations:
-- **Prefill phase**: Process all tokens, cache all keys/values
-- **Generation phase**: Process one token at a time, reuse cache
-
-## Performance Considerations
-
-- **Memory**: Uses float32 by default, can be quantized to float16/bfloat16
-- **Speed**: KV-caching reduces generation from O(n²) to O(n)
-- **Scalability**: GQA reduces KV-cache size by 8× (1 KV head vs 8 Q heads)
 
 ## Acknowledgments
 
@@ -341,7 +223,4 @@ This implementation is inspired by the original PaliGemma paper and the Hugging 
 This is an educational implementation. Please refer to the original model licenses for commercial use.
 
 ---
-
 **Built with**: PyTorch, NumPy, Pillow, Transformers (tokenizer only), SafeTensors
-
-**Author**: Vision Transformer from Scratch Implementation
